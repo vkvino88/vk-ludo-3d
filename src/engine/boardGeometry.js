@@ -352,10 +352,10 @@ function buildRadialBoard(N) {
     // Home Base sits neatly inside the V-valley between arm k (theta) and arm k+1 (theta + 2π/N)!
     // Its center bisects the two arms at `thetaBase = theta + π/N`, at radius `baseR`.
     const thetaBase = theta + Math.PI / N;
-    const baseR = innerR + (N === 5 ? 3.95 : 4.25) * tileL;
+    const baseR = innerR + (N === 5 ? 3.55 : 3.90) * tileL;
     const bc = toXZ(thetaBase, baseR, 0);
     // Align 4 token pads in a neat diamond/square facing outward
-    const slotR = N === 5 ? 0.68 : 0.58;
+    const slotR = N === 5 ? 0.66 : 0.56;
     const slots = [0, 1, 2, 3].map(si => {
       const a = thetaBase + (si * Math.PI) / 2 + Math.PI / 4;
       return { x: bc.x + Math.cos(a) * slotR, z: bc.z + Math.sin(a) * slotR };
@@ -365,7 +365,7 @@ function buildRadialBoard(N) {
       seat: k,
       x: bc.x,
       z: bc.z,
-      size: N === 5 ? 2.55 : 2.15,
+      size: N === 5 ? 2.48 : 2.12,
       angle: -(thetaBase + Math.PI / 2),
       facingAngle: thetaBase + Math.PI, // face toward center
       color: PLAYER_COLORS[k],
@@ -382,21 +382,6 @@ function buildRadialBoard(N) {
     }
     goalSlots.push(gSlots);
   }
-
-  // Wait: Mark the tip center tile as safe too? No — user specifically asked for "5 golden star Safe Zones" on 5-Player!
-  // We ALREADY marked the 5 Start tiles as golden Safe Stars (1 per arm = 5 exact golden star Safe Zones for 5-Player, 6 for 6-Player)!
-  // Let's also check trackLen & home entry math:
-  // Each player starts at `startIndices[k]`.
-  // Wait: Where should player `k` turn into their OWN colored home lane?
-  // Look at the loop order for arm `k`:
-  //   - `armStartIdx + 0..4` = outgoing CCW edge (`-tileW`, heading outward)
-  //   - `armStartIdx + 5` = tip center (`0`, heading from `-tileW` to `+tileW`)
-  //   - `armStartIdx + 6..10` = incoming CW edge (`+tileW`, heading inward) -> START is index `armStartIdx + 7`!
-  // When player `k` wraps ALL the way around the loop clockwise, they pass arm `k`'s outgoing CCW edge (`armStartIdx + 0..4`) and arrive at the **tip center tile (`armStartIdx + 5`)** right in front of their home lane!
-  // Distance from `startIndices[k]` (`armStartIdx + 7`) to `armStartIdx + 5` going clockwise:
-  //   `(armStartIdx + 5 - (armStartIdx + 7) + trackLen) % trackLen = trackLen - 2`!!
-  // EXACTLY `trackLen - 2` steps for EVERY SINGLE PLAYER (53 outer steps for 5P, 64 outer steps for 6P)!!
-  // Zero off-by-one errors! Mathematically symmetric!
 
   const trackLen = trackTiles.length;
   const trackStepsToHome = trackLen - 2;
@@ -415,7 +400,7 @@ function buildRadialBoard(N) {
     innerR,
     outerTipR,
     baseAngleOffset,
-    boardRadius: outerTipR + 1.35,
+    boardRadius: outerTipR + (N === 5 ? 2.25 : 2.05),
     goalRadius: innerR * 1.02,
     trackLen,
     trackStepsToHome,

@@ -293,17 +293,17 @@ export class LudoGameEngine {
   // =========================================================================
   // VALID MOVES & TOKEN EXECUTION
   // =========================================================================
-  getMovableTokens(pl, roll) {
-    const rawSix = (roll === 6 || pl.lastRoll === 6);
+  getMovableTokens(pl, roll, rawSix = false) {
     return pl.tokens.filter(t => {
       if (t.step >= this.geom.goalStep) return false;
-      if (t.step === -1) return rawSix && pl.homeLockRounds === 0;
+      if (t.step === -1) return Boolean(rawSix) && pl.homeLockRounds === 0;
       return (t.step + roll) <= this.geom.goalStep;
     });
   }
 
   beginMoveSelection(pl, effectiveRoll, rawSix) {
-    const movable = this.getMovableTokens(pl, effectiveRoll);
+    this.state.currentRawSix = Boolean(rawSix);
+    const movable = this.getMovableTokens(pl, effectiveRoll, rawSix);
     if (movable.length === 0) {
       this.busy = false;
       if (pl.homeLockRounds > 0 && rawSix) {
@@ -337,9 +337,10 @@ export class LudoGameEngine {
     if (this.state.phase === 'SELECT_TOKEN') {
       if (seat !== pl.seat) return;
       const tok = pl.tokens[tokenIdx];
-      const movable = this.getMovableTokens(pl, this.state.currentRoll);
+      const rawSix = Boolean(this.state.currentRawSix);
+      const movable = this.getMovableTokens(pl, this.state.currentRoll, rawSix);
       if (movable.some(m => m.idx === tokenIdx)) {
-        this.executeTokenMove(pl, tok, this.state.currentRoll, pl.lastRoll === 6);
+        this.executeTokenMove(pl, tok, this.state.currentRoll, rawSix);
       }
       return;
     }
@@ -617,9 +618,11 @@ export class LudoGameEngine {
         } else continueAfterPower(500, false);
         return;
       }
-      case 6: { // SNIPER SHOT (target any visible opponent token)
-        if (oppActive.length > 0) {
-          this.enterPowerTargetMode(power, oppActive.map(x => `${x.op.seat}_${x.ot.idx}`), []);
+      case 6: { // SNIPER SHOT (target exposed opponent tokens, fallback to all active)
+        const exposed = oppActive.filter(x => !this.isSafeTrackTile(getTrackIndexForStep(this.geom, x.op.seat, x.ot.step)));
+        const list = exposed.length > 0 ? exposed : oppActive;
+        if (list.length > 0) {
+          this.enterPowerTargetMode(power, list.map(x => `${x.op.seat}_${x.ot.idx}`), []);
         } else continueAfterPower(500, false);
         return;
       }
@@ -632,15 +635,12 @@ export class LudoGameEngine {
       case 8: { // FREEZE TURN
         const opponents = this.state.players.filter(o => o.seat !== pl.seat && !o.finished);
         if (opponents.length > 0) {
-          // Highlight all opponent active tokens OR auto-freeze leader for AI
           if (pl.isAI) {
             opponents[0].frozenTurns += 1;
             this.sound.playFreeze();
             continueAfterPower(550, false);
           } else {
-            const keys = oppActive.length > 0
-              ? oppActive.map(x => `${x.op.seat}_${x.ot.idx}`)
-              : [];
+            const keys = oppActive.map(x => `${x.op.seat}_${x.ot.idx}`);
             if (keys.length === 0) {
               opponents[0].frozenTurns += 1;
               this.sound.playFreeze();
@@ -653,21 +653,40 @@ export class LudoGameEngine {
         } else continueAfterPower(450, false);
         return;
       }
-      case 9: { // MAGNET PULL (pull closest opponent token back to just behind/on capture range)
+      case 9: { // MAGNET PULL (find nearest opponent ahead on the shared track!)
         if (ownActive.length > 0 && oppActive.length > 0) {
-          const mine = ownActive[0];
+          const mine = ownActive.reduce((a, b) => (a.step > b.step ? a : b));
+          const myTrack = getTrackIndexForStep(this.geom, pl.seat, mine.step);
           const myPos = getTokenWorldPos(this.geom, pl.seat, mine.idx, mine.step);
-          const victim = oppActive[0];
-          const destPos = getTokenWorldPos(this.geom, pl.seat, mine.idx, Math.min(this.geom.trackStepsToHome, mine.step + 1));
+          // Rank active opponents by clockwise distance ahead of mine
+          let victim = oppActive[0];
+          if (myTrack >= 0) {
+            let bestDist = 999;
+            oppActive.forEach(cand => {
+              const ct = getTrackIndexForStep(this.geom, cand.op.seat, cand.ot.step);
+              if (ct < 0) return;
+              const d = (ct - myTrack + this.geom.trackLen) % this.geom.trackLen;
+              if (d > 0 && d < bestDist) { bestDist = d; victim = cand; }
+            });
+          }
+          const vPos = getTokenWorldPos(this.geom, victim.op.seat, victim.ot.idx, victim.ot.step);
           this.sound.playLaser();
-          this.scene3d.spawnLaserBeam(myPos, getTokenWorldPos(this.geom, victim.op.seat, victim.ot.idx, victim.ot.step), 0xf97316);
-          victim.ot.step = Math.max(0, victim.ot.step - 2);
-          if (victim.ot.shieldRounds === 0) {
+          this.scene3d.spawnLaserBeam(myPos, vPos, 0xf97316);
+          if (victim.ot.shieldRounds > 0) {
+            this.sound.playShield();
+            this.announce('MAGNET BLOCKED BY SHIELD!', '#10B981', '🛡️');
+            continueAfterPower(550, false);
+          } else if (victim.ot.reflectCharges > 0) {
+            victim.ot.reflectCharges -= 1;
+            this.sound.playShield();
+            this.announce('REVERSE REFLECT! MAGNET REBOUNDED!', '#3B82F6', '🪞');
+            this.sendTokenHomeWithRewind(pl, mine, () => continueAfterPower(350, false));
+          } else {
             this.sendTokenHomeWithRewind(victim.op, victim.ot, () => {
               pl.captures += 1;
               continueAfterPower(350, true);
             });
-          } else continueAfterPower(550, false);
+          }
         } else continueAfterPower(500, false);
         return;
       }
@@ -723,22 +742,29 @@ export class LudoGameEngine {
         } else continueAfterPower(450, false);
         return;
       }
-      case 16: { // POSITION SWAP
-        if (ownActive.length > 0 && oppActive.length > 0) {
-          const mine = ownActive[0];
-          const opp = oppActive[0];
+      case 16: { // POSITION SWAP — EXACT world-track tile swap between players!
+        const myTrackCandidates = ownActive.filter(t => getTrackIndexForStep(this.geom, pl.seat, t.step) >= 0);
+        const opTrackCandidates = oppActive.filter(x => getTrackIndexForStep(this.geom, x.op.seat, x.ot.step) >= 0);
+        if (myTrackCandidates.length > 0 && opTrackCandidates.length > 0) {
+          // Pick our lagging token and the opponent's leading token for maximum tactical payoff!
+          const mine = myTrackCandidates.reduce((a, b) => (a.step < b.step ? a : b));
+          const opp = opTrackCandidates.reduce((a, b) => (a.ot.step > b.ot.step ? a : b));
           const mineTrack = getTrackIndexForStep(this.geom, pl.seat, mine.step);
           const oppTrack = getTrackIndexForStep(this.geom, opp.op.seat, opp.ot.step);
-          if (mineTrack >= 0 && oppTrack >= 0) {
-            const tmp = mine.step;
-            mine.step = Math.min(this.geom.trackStepsToHome, opp.ot.step);
-            opp.ot.step = Math.min(this.geom.trackStepsToHome, tmp);
-            this.sound.playTeleport();
-            const pA = getTokenWorldPos(this.geom, pl.seat, mine.idx, mine.step);
-            const pB = getTokenWorldPos(this.geom, opp.op.seat, opp.ot.idx, opp.ot.step);
-            this.scene3d.spawnImpactBurst(pA.x, pA.z, 0xf59e0b);
-            this.scene3d.spawnImpactBurst(pB.x, pB.z, 0xf59e0b);
-          }
+          const myStart = this.geom.startIndices[pl.seat];
+          const opStart = this.geom.startIndices[opp.op.seat];
+          const newMyStep = (oppTrack - myStart + this.geom.trackLen) % this.geom.trackLen;
+          const newOpStep = (mineTrack - opStart + this.geom.trackLen) % this.geom.trackLen;
+          mine.step = Math.min(this.geom.trackStepsToHome, newMyStep);
+          opp.ot.step = Math.min(this.geom.trackStepsToHome, newOpStep);
+          this.sound.playTeleport();
+          const pA = getTokenWorldPos(this.geom, pl.seat, mine.idx, mine.step);
+          const pB = getTokenWorldPos(this.geom, opp.op.seat, opp.ot.idx, opp.ot.step);
+          this.scene3d.spawnImpactBurst(pA.x, pA.z, 0xf59e0b);
+          this.scene3d.spawnImpactBurst(pB.x, pB.z, 0xf59e0b);
+          this.scene3d.animateTokenPath(pl.seat, mine.idx, [pA], {});
+          this.scene3d.animateTokenPath(opp.op.seat, opp.ot.idx, [pB], { onComplete: () => continueAfterPower(300, false) });
+          return;
         }
         continueAfterPower(550, false);
         return;
@@ -748,6 +774,7 @@ export class LudoGameEngine {
         if (others.length > 0) {
           const stolen = Math.max(...others.map(o => o.lastRoll));
           this.state.currentRoll = stolen;
+          this.state.currentRawSix = (stolen === 6);
           pl.lastRoll = stolen;
           this.announce(`STOLE ROLL VALUE: ${stolen}!`, '#F59E0B', '🧲');
         }
@@ -817,17 +844,23 @@ export class LudoGameEngine {
     this.state.phase = 'ANIMATING';
 
     if (pId === 6) { // SNIPER SHOT
-      const fromPos = getTokenWorldPos(this.geom, pl.seat, 0, Math.max(0, pl.tokens[0].step));
+      const shooter = pl.tokens.find(t => t.step >= 0 && t.step < this.geom.goalStep) || pl.tokens[0];
+      const fromPos = getTokenWorldPos(this.geom, pl.seat, shooter.idx, Math.max(0, shooter.step));
       const toPos = getTokenWorldPos(this.geom, targetPl.seat, tok.idx, tok.step);
       this.sound.playLaser();
       this.scene3d.spawnLaserBeam(fromPos, toPos, 0xef4444);
       if (tok.shieldRounds > 0) {
         this.sound.playShield();
         this.announce('SNIPER BLOCKED BY SHIELD!', '#10B981', '🛡️');
-        this.schedule(() => this.beginMoveSelection(pl, this.state.currentRoll, false), 550);
+        this.schedule(() => this.beginMoveSelection(pl, this.state.currentRoll, this.state.currentRawSix), 550);
+      } else if (tok.reflectCharges > 0 && shooter.step >= 0 && shooter.step < this.geom.goalStep) {
+        tok.reflectCharges -= 1;
+        this.sound.playShield();
+        this.announce('REVERSE REFLECT! SNIPER REBOUNDED!', '#3B82F6', '🪞');
+        this.sendTokenHomeWithRewind(pl, shooter, () => this.beginMoveSelection(pl, this.state.currentRoll, this.state.currentRawSix));
       } else {
         pl.captures += 1;
-        this.sendTokenHomeWithRewind(targetPl, tok, () => this.beginMoveSelection(pl, this.state.currentRoll, false));
+        this.sendTokenHomeWithRewind(targetPl, tok, () => this.beginMoveSelection(pl, this.state.currentRoll, this.state.currentRawSix));
       }
     } else if (pId === 7) { // PUSH BACK (-5)
       tok.step = Math.max(0, tok.step - 5);
@@ -837,7 +870,7 @@ export class LudoGameEngine {
         isCapture: true,
         onComplete: () => {
           this.scene3d.syncTokens(this.state);
-          this.beginMoveSelection(pl, this.state.currentRoll, false);
+          this.beginMoveSelection(pl, this.state.currentRoll, this.state.currentRawSix);
         }
       });
     } else if (pId === 8) { // FREEZE TURN
@@ -845,7 +878,7 @@ export class LudoGameEngine {
       this.sound.playFreeze();
       this.announce(`${targetPl.name} FROZEN FOR 1 TURN!`, '#38BDF8', '❄️');
       this.scene3d.syncTokens(this.state);
-      this.schedule(() => this.beginMoveSelection(pl, this.state.currentRoll, false), 600);
+      this.schedule(() => this.beginMoveSelection(pl, this.state.currentRoll, this.state.currentRawSix), 600);
     }
   }
 
@@ -858,7 +891,7 @@ export class LudoGameEngine {
     if (t) this.scene3d.spawnRipple(t.x, t.z, 0x10b981, 2.5);
     this.announce('SAFE ZONE CREATED (2 ROUNDS)!', '#34D399', '⭐');
     this.scene3d.syncTokens(this.state);
-    this.schedule(() => this.beginMoveSelection(this.currentPlayer(), this.state.currentRoll, false), 500);
+    this.schedule(() => this.beginMoveSelection(this.currentPlayer(), this.state.currentRoll, this.state.currentRawSix), 500);
   }
 
   // =========================================================================
@@ -866,7 +899,8 @@ export class LudoGameEngine {
   // =========================================================================
   aiChooseMove() {
     const pl = this.currentPlayer();
-    const movable = this.getMovableTokens(pl, this.state.currentRoll);
+    const rawSix = Boolean(this.state.currentRawSix);
+    const movable = this.getMovableTokens(pl, this.state.currentRoll, rawSix);
     if (movable.length === 0) return this.advanceTurn();
 
     let best = movable[0];
@@ -881,7 +915,6 @@ export class LudoGameEngine {
         const tr = getTrackIndexForStep(this.geom, pl.seat, nextStep);
         if (tr >= 0) {
           if (this.isSafeTrackTile(tr)) sc += 30;
-          // Prefer capturing opponent!
           const hits = this.state.players.some(op =>
             op.seat !== pl.seat && op.tokens.some(ot => getTrackIndexForStep(this.geom, op.seat, ot.step) === tr && ot.shieldRounds === 0)
           );
@@ -891,7 +924,7 @@ export class LudoGameEngine {
       }
       if (sc > bestScore) { bestScore = sc; best = t; }
     });
-    this.executeTokenMove(pl, best, this.state.currentRoll, pl.lastRoll === 6);
+    this.executeTokenMove(pl, best, this.state.currentRoll, rawSix);
   }
 
   aiChoosePowerTarget() {

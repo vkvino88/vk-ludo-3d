@@ -523,7 +523,7 @@ function launchMatch(playerCount, vsAI) {
   screenLayer.classList.add('hidden');
   bottomNav.classList.add('hidden');
   gameHud.classList.remove('hidden');
-  scene3d.setCameraPreset('isometric');
+  scene3d.setCameraPreset(appState.settings.cameraPreset || 'isometric');
   engine.startMatch({
     playerCount,
     vsAI,
@@ -565,7 +565,10 @@ function renderGameHud(gs) {
         <span class="round-chip">R${gs.round} ${gs.direction === 1 ? '↻' : '↺'}</span>
       </div>
       <div class="topbar-actions">
-        <button class="icon-btn" id="hud-cam" title="Cycle 3D Camera" aria-label="Switch camera view">
+        <button class="view-toggle-btn" id="hud-view-mode" title="Switch 3D / 2D Classic View" aria-label="Toggle 3D or 2D view">
+          ${appState.settings.cameraPreset === 'top' ? '2D' : '3D'}
+        </button>
+        <button class="icon-btn" id="hud-cam" title="Cycle 3D Angle" aria-label="Cycle camera angle">
           <svg viewBox="0 0 24 24" fill="none" stroke="#34D399" stroke-width="2"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
         </button>
         <button class="icon-btn" id="tb-mute" title="Mute/Unmute">
@@ -612,13 +615,23 @@ function renderGameHud(gs) {
 
   bindTopbarActions(gameHud);
   gameHud.querySelector('#hud-exit').addEventListener('click', exitMatchToLobby);
+  gameHud.querySelector('#hud-view-mode').addEventListener('click', () => {
+    soundEngine.playClick();
+    appState.settings.cameraPreset = appState.settings.cameraPreset === 'top' ? 'isometric' : 'top';
+    saveAppState(appState);
+    scene3d.setCameraPreset(appState.settings.cameraPreset);
+    renderGameHud(engine.state);
+    showToast(appState.settings.cameraPreset === 'top' ? 'VIEW: 2D TOP-DOWN CLASSIC' : 'VIEW: 3D ISOMETRIC HERO', '#10B981', '◈');
+  });
   const presets = ['isometric', 'top', 'action'];
   gameHud.querySelector('#hud-cam').addEventListener('click', () => {
     soundEngine.playClick();
     const idx = (presets.indexOf(appState.settings.cameraPreset) + 1) % presets.length;
     appState.settings.cameraPreset = presets[idx];
+    saveAppState(appState);
     scene3d.setCameraPreset(appState.settings.cameraPreset);
-    showToast(`CAMERA: ${appState.settings.cameraPreset.toUpperCase()} 3D`, '#10B981', '🎥');
+    renderGameHud(engine.state);
+    showToast(`CAMERA: ${appState.settings.cameraPreset === 'top' ? '2D TOP-DOWN' : appState.settings.cameraPreset.toUpperCase() + ' 3D'}`, '#10B981', '🎥');
   });
   gameHud.querySelector('#btn-roll-d6')?.addEventListener('click', () => engine.rollStandardDice());
 }

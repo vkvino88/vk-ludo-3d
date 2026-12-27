@@ -224,6 +224,21 @@ html, body {
   transform: scale(0.96);
 }
 .icon-btn svg { width: 18px; height: 18px; }
+.view-toggle-btn {
+  height: 36px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: rgba(16, 185, 129, 0.16);
+  color: var(--emerald-bright);
+  font-size: 11px;
+  font-weight: 900;
+  letter-spacing: 0.06em;
+  cursor: pointer;
+  backdrop-filter: blur(12px);
+  transition: transform 0.15s, background 0.15s;
+}
+.view-toggle-btn:active { transform: scale(0.94); }
 .topbar-actions { display: flex; align-items: center; gap: 8px; }
 
 /* Buttons */

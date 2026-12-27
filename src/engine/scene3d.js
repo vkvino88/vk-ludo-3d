@@ -62,11 +62,11 @@ export class LudoScene3D {
   initRenderer() {
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0x0a0d0b);
-    this.scene.fog = new THREE.FogExp2(0x0a0d0b, 0.018);
+    this.scene.fog = new THREE.FogExp2(0x0a0d0b, 0.0075);
 
     const w = this.container.clientWidth || window.innerWidth;
     const h = this.container.clientHeight || window.innerHeight;
-    this.camera = new THREE.PerspectiveCamera(38, w / h, 0.1, 120);
+    this.camera = new THREE.PerspectiveCamera(38, w / h, 0.1, 180);
 
     this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance', alpha: false });
     this.renderer.setSize(w, h);
@@ -369,7 +369,7 @@ export class LudoScene3D {
     this.d6Mesh.visible = true;
     this.d6State.rolling = true;
     this.d6State.t = 0;
-    this.d6State.dur = 0.88;
+    this.d6State.dur = 0.65;
     this.d6State.value = value;
     this.d6State.targetQuat.copy(this.d6FaceQuats[value] || this.d6FaceQuats[1]);
     this.d6State.onDone = onDone;
@@ -604,7 +604,7 @@ export class LudoScene3D {
       innerShape.closePath();
       const innerGeo = new THREE.ExtrudeGeometry(innerShape, { depth: 0.06, bevelEnabled: false });
       innerGeo.rotateX(-Math.PI / 2);
-      const innerPlate = new THREE.Mesh(innerGeo, new THREE.MeshStandardMaterial({ color: 0x15221c, roughness: 0.42, metalness: 0.38 }));
+      const innerPlate = new THREE.Mesh(innerGeo, new THREE.MeshStandardMaterial({ color: 0x1a2c24, emissive: 0x061f16, emissiveIntensity: 0.35, roughness: 0.42, metalness: 0.36 }));
       innerPlate.position.y = -0.06;
       innerPlate.receiveShadow = true;
       this.boardGroup.add(innerPlate);
@@ -679,10 +679,12 @@ export class LudoScene3D {
       this.buildThemedBase(base, baseTheme, isActive);
     });
 
-    // Adjust default camera distance nicely per board size
-    const baseRadius = geom.type === 'square' ? 19.2 : (geom.sides === 5 ? 18.8 : 20.5);
-    this.spherical.radius = baseRadius;
-    this.targetSpherical.radius = baseRadius;
+    // Frame board responsively for both desktop and mobile portrait (9:16)!
+    this.setCameraPreset(this.cameraPreset || 'isometric');
+    this.spherical.radius = this.targetSpherical.radius;
+    this.spherical.phi = this.targetSpherical.phi;
+    this.spherical.theta = this.targetSpherical.theta;
+    this.updateCameraPosition(true);
   }
 
   buildCenterGoal(geom, guardianDef) {
@@ -752,24 +754,94 @@ export class LudoScene3D {
     this.boardGroup.add(gem);
     this.centerGem = gem;
 
-    // Floating holographic Victory Guardian showcase frame (user's extracted Guardian artwork!)
+    // Floating holographic Victory Guardian circular golden medallion (user's extracted Guardian artwork!)
     const gTex = this.loadTex(this.guardianTextures, guardianDef.id, guardianDef.img);
-    const holoMat = new THREE.MeshBasicMaterial({ map: gTex, transparent: true, opacity: 0.88, side: THREE.DoubleSide });
-    const holoPlate = new THREE.Mesh(new THREE.PlaneGeometry(1.58, 1.12), holoMat);
-    holoPlate.position.set(0, 1.32, 0);
-    // Gold thin frame around hologram
-    const frame = new THREE.Mesh(
-      new THREE.BoxGeometry(1.66, 1.20, 0.04),
-      new THREE.MeshStandardMaterial({ color: 0xd9a036, metalness: 0.9, roughness: 0.25, emissive: 0x10b981, emissiveIntensity: 0.22 })
-    );
-    frame.position.z = -0.025;
     const holoGroup = new THREE.Group();
-    holoGroup.position.set(0, 1.35, 0);
-    holoPlate.position.set(0, 0, 0);
-    holoGroup.add(frame);
-    holoGroup.add(holoPlate);
+    holoGroup.position.set(0, 1.48, 0);
+
+    // Circular gold coin/medallion bezel for true 3D tabletop polish (never looks like a flat sticker)
+    const bezel = new THREE.Mesh(
+      new THREE.TorusGeometry(0.76, 0.065, 16, 48),
+      new THREE.MeshStandardMaterial({ color: 0xf59e0b, metalness: 0.92, roughness: 0.16, emissive: 0x78350f, emissiveIntensity: 0.25 })
+    );
+    holoGroup.add(bezel);
+
+    const backing = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.74, 0.74, 0.07, 48),
+      new THREE.MeshStandardMaterial({ color: 0x091611, metalness: 0.55, roughness: 0.35 })
+    );
+    backing.rotation.x = Math.PI / 2;
+    backing.position.z = -0.02;
+    holoGroup.add(backing);
+
+    const discMat = new THREE.MeshBasicMaterial({ map: gTex, transparent: true, opacity: 0.96, side: THREE.FrontSide });
+    const discFront = new THREE.Mesh(new THREE.CircleGeometry(0.72, 48), discMat);
+    discFront.position.z = 0.032;
+    holoGroup.add(discFront);
+    const discBack = new THREE.Mesh(new THREE.CircleGeometry(0.72, 48), discMat);
+    discBack.rotation.y = Math.PI;
+    discBack.position.z = -0.06;
+    holoGroup.add(discBack);
+
     this.boardGroup.add(holoGroup);
     this.centerHolo = holoGroup;
+  }
+
+  // Produce a crisp square cover-cropped base texture sharing ONE loaded Image per theme.id!
+  makeSquareBaseFloorTexture(theme, playerHex, isActive) {
+    const cacheKey = `${theme.id}_${playerHex}_${isActive ? '1' : '0'}`;
+    if (this.baseTextures.has(cacheKey)) return this.baseTextures.get(cacheKey);
+    if (!this.baseImgCache) this.baseImgCache = new Map();
+
+    const c = document.createElement('canvas');
+    c.width = 512; c.height = 512;
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = isActive ? theme.floorTint : '#141a17';
+    ctx.fillRect(0, 0, 512, 512);
+
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = 4;
+    this.baseTextures.set(cacheKey, tex);
+
+    const paint = (img) => {
+      const iw = img.naturalWidth, ih = img.naturalHeight;
+      if (!iw || !ih) return;
+      const cropS = Math.min(iw, ih * 0.62);
+      const sx = (iw - cropS) / 2;
+      const sy = Math.max(0, ih * 0.14);
+      ctx.save();
+      ctx.globalAlpha = isActive ? 0.90 : 0.30;
+      ctx.drawImage(img, sx, sy, cropS, cropS, 0, 0, 512, 512);
+      ctx.restore();
+
+      const vig = ctx.createRadialGradient(256, 256, 130, 256, 256, 320);
+      vig.addColorStop(0, 'rgba(0,0,0,0.05)');
+      vig.addColorStop(1, isActive ? `${playerHex}99` : 'rgba(8,12,10,0.72)');
+      ctx.fillStyle = vig;
+      ctx.fillRect(0, 0, 512, 512);
+
+      ctx.strokeStyle = isActive ? '#F59E0Bbb' : 'rgba(148,163,184,0.22)';
+      ctx.lineWidth = 10;
+      ctx.strokeRect(12, 12, 488, 488);
+      tex.needsUpdate = true;
+    };
+
+    let entry = this.baseImgCache.get(theme.id);
+    if (!entry) {
+      const img = new Image();
+      entry = { img, loaded: false, waiters: [] };
+      img.onload = () => {
+        entry.loaded = true;
+        entry.waiters.forEach(fn => fn(img));
+        entry.waiters.length = 0;
+      };
+      img.src = theme.img;
+      this.baseImgCache.set(theme.id, entry);
+    }
+    if (entry.loaded) paint(entry.img);
+    else entry.waiters.push(paint);
+    return tex;
   }
 
   buildThemedBase(base, theme, isActive) {
@@ -785,8 +857,8 @@ export class LudoScene3D {
       new RoundedBoxGeometry(s, 0.22, s, 2, 0.14),
       new THREE.MeshStandardMaterial({
         color: isActive ? theme.wallColor : 0x202724,
-        roughness: 0.45,
-        metalness: 0.25
+        roughness: 0.42,
+        metalness: 0.28
       })
     );
     deck.position.y = 0.02;
@@ -794,128 +866,118 @@ export class LudoScene3D {
     deck.castShadow = true;
     group.add(deck);
 
-    // Inner player-tinted glowing floor with subtle user base art backdrop!
-    const baseTex = this.loadTex(this.baseTextures, theme.id, theme.img);
+    // Crisp un-stretched square cover-cropped artwork deck!
+    const baseTex = this.makeSquareBaseFloorTexture(theme, base.color.hex, isActive);
     const floorMat = new THREE.MeshStandardMaterial({
       map: baseTex,
-      color: isActive ? new THREE.Color(base.color.hex).lerp(new THREE.Color('#ffffff'), 0.55) : new THREE.Color(0x3a4240),
-      roughness: 0.35,
-      metalness: 0.25
+      roughness: 0.36,
+      metalness: 0.22
     });
-    const innerPad = new THREE.Mesh(new RoundedBoxGeometry(s * 0.84, 0.08, s * 0.84, 2, 0.08), floorMat);
+    const innerPad = new THREE.Mesh(new RoundedBoxGeometry(s * 0.86, 0.08, s * 0.86, 2, 0.08), floorMat);
     innerPad.position.y = 0.12;
     innerPad.receiveShadow = true;
     group.add(innerPad);
 
-    // Neon rim border in player's color so every player's base pops immediately
+    // Subtle glowing player-color rim trim
     const rim = new THREE.Mesh(
-      new THREE.BoxGeometry(s * 0.90, 0.05, s * 0.90),
+      new RoundedBoxGeometry(s * 0.92, 0.05, s * 0.92, 2, 0.06),
       new THREE.MeshStandardMaterial({
         color: pCol,
         emissive: pCol,
-        emissiveIntensity: isActive ? 0.55 : 0.05,
+        emissiveIntensity: isActive ? 0.45 : 0.05,
         transparent: true,
-        opacity: isActive ? 0.85 : 0.3
+        opacity: isActive ? 0.82 : 0.26
       })
     );
-    rim.position.y = 0.09;
+    rim.position.y = 0.085;
     group.add(rim);
 
     // Real 3D architectural corner props matched to equipped Base Theme!
-    const cOff = s * 0.42;
+    const cOff = s * 0.43;
+    const propScale = this.geom.type === 'square' ? 1.0 : 0.72;
     const corners = [[-cOff, -cOff], [cOff, -cOff], [-cOff, cOff], [cOff, cOff]];
     corners.forEach(([cx, cz]) => {
+      const pGrp = new THREE.Group();
+      pGrp.position.set(cx, 0.12, cz);
+      pGrp.scale.setScalar(propScale);
+
       if (theme.archType === 'fortress') {
-        // Royal Emerald Fortress gold-topped turrets
         const tower = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.18, 0.22, 0.72, 10),
-          new THREE.MeshStandardMaterial({ color: theme.wallColor, roughness: 0.45, metalness: 0.2 })
+          new THREE.CylinderGeometry(0.17, 0.21, 0.68, 12),
+          new THREE.MeshStandardMaterial({ color: theme.wallColor, roughness: 0.42, metalness: 0.25 })
         );
-        tower.position.set(cx, 0.44, cz);
+        tower.position.y = 0.34;
         tower.castShadow = true;
-        group.add(tower);
+        pGrp.add(tower);
         const cone = new THREE.Mesh(
-          new THREE.ConeGeometry(0.24, 0.38, 10),
-          new THREE.MeshStandardMaterial({ color: isActive ? pCol : 0x334155, metalness: 0.45, roughness: 0.28 })
+          new THREE.ConeGeometry(0.23, 0.36, 12),
+          new THREE.MeshStandardMaterial({ color: isActive ? pCol : 0x334155, metalness: 0.5, roughness: 0.24 })
         );
-        cone.position.set(cx, 0.98, cz);
-        group.add(cone);
+        cone.position.y = 0.84;
+        pGrp.add(cone);
       } else if (theme.archType === 'temple') {
-        // Mystic Temple carved stone obelisks with glowing rune caps
         const pil = new THREE.Mesh(
-          new THREE.BoxGeometry(0.22, 0.78, 0.22),
+          new THREE.BoxGeometry(0.21, 0.74, 0.21),
           new THREE.MeshStandardMaterial({ color: theme.wallColor, roughness: 0.65 })
         );
-        pil.position.set(cx, 0.46, cz);
-        group.add(pil);
+        pil.position.y = 0.37;
+        pGrp.add(pil);
         const rune = new THREE.Mesh(
           new THREE.OctahedronGeometry(0.14, 0),
           new THREE.MeshBasicMaterial({ color: isActive ? pCol : 0x34d399 })
         );
-        rune.position.set(cx, 1.0, cz);
-        group.add(rune);
+        rune.position.y = 0.90;
+        pGrp.add(rune);
       } else if (theme.archType === 'cyber') {
-        // Cyber Mecha glowing neon shield pylons
         const pylon = new THREE.Mesh(
-          new THREE.BoxGeometry(0.16, 0.85, 0.16),
+          new THREE.BoxGeometry(0.16, 0.80, 0.16),
           new THREE.MeshStandardMaterial({ color: 0x0f172a, metalness: 0.85, roughness: 0.2 })
         );
-        pylon.position.set(cx, 0.50, cz);
-        group.add(pylon);
+        pylon.position.y = 0.40;
+        pGrp.add(pylon);
         const strip = new THREE.Mesh(
-          new THREE.BoxGeometry(0.20, 0.48, 0.20),
-          new THREE.MeshBasicMaterial({ color: isActive ? pCol : 0x06b6d4, transparent: true, opacity: 0.7 })
+          new THREE.BoxGeometry(0.20, 0.46, 0.20),
+          new THREE.MeshBasicMaterial({ color: isActive ? pCol : 0x06b6d4, transparent: true, opacity: 0.75 })
         );
-        strip.position.set(cx, 0.64, cz);
-        group.add(strip);
+        strip.position.y = 0.54;
+        pGrp.add(strip);
       } else if (theme.archType === 'dragon') {
-        // Dragon's Treasure Den glowing emerald & gold crystal clusters
         const crystal = new THREE.Mesh(
-          new THREE.ConeGeometry(0.18, 0.86, 6),
+          new THREE.ConeGeometry(0.17, 0.80, 6),
           new THREE.MeshPhysicalMaterial({ color: 0x10b981, emissive: isActive ? 0xf59e0b : 0x065f46, emissiveIntensity: 0.5, roughness: 0.12, clearcoat: 1 })
         );
-        crystal.position.set(cx, 0.46, cz);
-        crystal.rotation.z = (cx > 0 ? -0.18 : 0.18);
-        group.add(crystal);
+        crystal.position.y = 0.40;
+        crystal.rotation.z = (cx > 0 ? -0.16 : 0.16);
+        pGrp.add(crystal);
       } else {
-        // Ancient Pirate Fortress timber bastion bollards + golden compass accent
         const post = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.14, 0.16, 0.62, 8),
+          new THREE.CylinderGeometry(0.13, 0.15, 0.58, 8),
           new THREE.MeshStandardMaterial({ color: 0x5c3d22, roughness: 0.78 })
         );
-        post.position.set(cx, 0.39, cz);
-        group.add(post);
+        post.position.y = 0.29;
+        pGrp.add(post);
         const orb = new THREE.Mesh(
-          new THREE.SphereGeometry(0.12, 10, 10),
-          new THREE.MeshStandardMaterial({ color: 0xfbbf24, metalness: 0.85, roughness: 0.25 })
+          new THREE.SphereGeometry(0.12, 12, 12),
+          new THREE.MeshStandardMaterial({ color: 0xfbbf24, metalness: 0.85, roughness: 0.22 })
         );
-        orb.position.set(cx, 0.76, cz);
-        group.add(orb);
+        orb.position.y = 0.66;
+        pGrp.add(orb);
       }
+      group.add(pGrp);
     });
 
-    // Home base user art banner stand subtly mounted at rear of base (on 4P/2P boards!)
-    if (this.geom.type === 'square') {
-      const stand = new THREE.Mesh(
-        new THREE.PlaneGeometry(s * 0.44, s * 0.68),
-        new THREE.MeshBasicMaterial({ map: baseTex, transparent: true, opacity: isActive ? 0.28 : 0.12, side: THREE.DoubleSide })
-      );
-      stand.position.set(0, 0.17, 0);
-      stand.rotation.x = -Math.PI / 2;
-      group.add(stand);
-    }
-
-    // 4 recessed glowing circular token pads inside the base (world space)
     this.boardGroup.add(group);
+    // 4 recessed glowing circular token pads inside the base (world space)
+    const padRad = this.geom.type === 'square' ? 0.36 : 0.27;
     base.slots.forEach(sl => {
       const pad = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.32, 0.36, 0.08, 24),
+        new THREE.CylinderGeometry(padRad * 0.92, padRad * 1.04, 0.08, 24),
         new THREE.MeshStandardMaterial({
-          color: 0x101814,
+          color: 0x0b120e,
           emissive: pCol,
-          emissiveIntensity: isActive ? 0.32 : 0.04,
-          metalness: 0.7,
-          roughness: 0.22
+          emissiveIntensity: isActive ? 0.38 : 0.04,
+          metalness: 0.72,
+          roughness: 0.20
         })
       );
       pad.position.set(sl.x, 0.16, sl.z);
@@ -925,8 +987,8 @@ export class LudoScene3D {
 
     // Home Lock 3D golden barrier dome (shown when Power #10 seals opponent base!)
     const lockDome = new THREE.Mesh(
-      new THREE.SphereGeometry(s * 0.50, 16, 12, 0, Math.PI * 2, 0, Math.PI / 2),
-      new THREE.MeshBasicMaterial({ color: 0xf59e0b, wireframe: true, transparent: true, opacity: 0.65 })
+      new THREE.SphereGeometry(s * 0.49, 16, 12, 0, Math.PI * 2, 0, Math.PI / 2),
+      new THREE.MeshBasicMaterial({ color: 0xf59e0b, wireframe: true, transparent: true, opacity: 0.68 })
     );
     lockDome.position.set(base.x, 0.14, base.z);
     lockDome.visible = false;
@@ -1028,29 +1090,31 @@ export class LudoScene3D {
   createToken3D(seat, tokenIdx, color, tokenDef, tex) {
     const root = new THREE.Group();
     root.userData = { kind: 'token', seat, tokenIdx };
+    const isRadial = this.geom && this.geom.type !== 'square';
+    const sc = isRadial ? 0.80 : 0.94;
 
-    // 1. Thick beveled 3D Metallic Pedestal tinted with Player Color
+    // 1. Sleek beveled 3D Metallic Pedestal tinted with Player Color
     const ped = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.31, 0.37, 0.16, 24),
+      new THREE.CylinderGeometry(0.28 * sc, 0.34 * sc, 0.14, 24),
       new THREE.MeshStandardMaterial({ color: color.num, metalness: 0.72, roughness: 0.22 })
     );
-    ped.position.y = 0.08;
+    ped.position.y = 0.07;
     ped.castShadow = true;
     ped.receiveShadow = true;
     root.add(ped);
 
     // Gold trim ring around pedestal lip
     const lip = new THREE.Mesh(
-      new THREE.TorusGeometry(0.33, 0.032, 12, 28),
+      new THREE.TorusGeometry(0.30 * sc, 0.028 * sc, 12, 28),
       new THREE.MeshStandardMaterial({ color: 0xfbbf24, metalness: 0.92, roughness: 0.18 })
     );
     lip.rotation.x = Math.PI / 2;
-    lip.position.y = 0.14;
+    lip.position.y = 0.125;
     root.add(lip);
 
     // 2. Player Selection / Aura Glow Ring on board
     const aura = new THREE.Mesh(
-      new THREE.RingGeometry(0.34, 0.50, 32),
+      new THREE.RingGeometry(0.32 * sc, 0.45 * sc, 32),
       new THREE.MeshBasicMaterial({ color: color.num, side: THREE.DoubleSide, transparent: true, opacity: 0.38 })
     );
     aura.rotation.x = -Math.PI / 2;
@@ -1061,8 +1125,8 @@ export class LudoScene3D {
     const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false });
     const sprite = new THREE.Sprite(mat);
     sprite.center.set(0.5, 0.04); // anchor feet neatly onto the 3D pedestal top!
-    sprite.position.y = 0.13;
-    sprite.scale.set(tokenDef.height * 0.98, tokenDef.height, 1);
+    sprite.position.y = 0.12;
+    sprite.scale.set(tokenDef.height * 0.92 * sc, tokenDef.height * 0.94 * sc, 1);
     root.add(sprite);
 
     // Invisible click hit cylinder for effortless mobile tapping
@@ -1223,22 +1287,43 @@ export class LudoScene3D {
   }
 
   // =========================================================================
-  // CAMERA CONTROLS (ORBIT, TILT, ZOOM, PRESETS)
+  // CAMERA CONTROLS (ORBIT, TILT, ZOOM, 3D / 2D TOP-DOWN PRESETS)
   // =========================================================================
+  getResponsiveBaseRadius() {
+    const w = this.container?.clientWidth || window.innerWidth || 1;
+    const h = this.container?.clientHeight || window.innerHeight || 1;
+    const aspect = w / Math.max(1, h);
+    const halfFovV = Math.tan(THREE.MathUtils.degToRad(38 / 2));
+    const halfFovH = halfFovV * aspect;
+    // Actual board half-extent (square corners vs radial outer tip radius)
+    const boardHalfExtent = this.geom
+      ? (this.geom.type === 'square' ? this.geom.tileSize * 8.2 : this.geom.boardRadius * 1.02)
+      : 7.4;
+    // Guaranteed horizontal & vertical clearance (room for top turn pill + bottom dice dock!)
+    const distH = (boardHalfExtent * 1.08) / Math.max(0.10, halfFovH);
+    const distV = (boardHalfExtent * 1.32) / Math.max(0.10, halfFovV);
+    return Math.max(distH, distV);
+  }
+
   setCameraPreset(preset) {
-    const baseR = this.geom && this.geom.type !== 'square' ? (this.geom.sides === 5 ? 18.8 : 20.5) : 19.2;
-    if (preset === 'top') {
-      this.targetSpherical = { radius: baseR * 1.02, theta: 0, phi: 0.08 };
+    this.cameraPreset = preset;
+    const baseR = this.getResponsiveBaseRadius();
+    if (preset === 'top' || preset === '2d') {
+      // Shift target slightly down (+z) so the board centers cleanly between top bar and bottom dice dock!
+      this.camTarget.set(0, 0, 0.55);
+      this.targetSpherical = { radius: baseR * 1.03, theta: 0, phi: 0.02 };
     } else if (preset === 'action') {
-      this.targetSpherical = { radius: baseR * 0.78, theta: 0.42, phi: 0.92 };
+      this.camTarget.set(0, 0, 0.35);
+      this.targetSpherical = { radius: baseR * 0.84, theta: 0.38, phi: 0.88 };
     } else {
-      // Classic hero Isometric 3D angle
-      this.targetSpherical = { radius: baseR, theta: 0, phi: 0.68 };
+      // Hero Isometric 3D angle
+      this.camTarget.set(0, 0, 0.72);
+      this.targetSpherical = { radius: baseR * 0.96, theta: 0, phi: 0.64 };
     }
   }
 
   updateCameraPosition(immediate = false) {
-    const lerp = immediate ? 1 : 0.10;
+    const lerp = immediate ? 1 : 0.12;
     this.spherical.radius += (this.targetSpherical.radius - this.spherical.radius) * lerp;
     this.spherical.theta += (this.targetSpherical.theta - this.spherical.theta) * lerp;
     this.spherical.phi += (this.targetSpherical.phi - this.spherical.phi) * lerp;
@@ -1269,7 +1354,7 @@ export class LudoScene3D {
       const dy = pt.clientY - this.lastPointer.y;
       if (Math.hypot(dx, dy) > 4) this.dragMoved = true;
       this.targetSpherical.theta -= dx * 0.0065;
-      this.targetSpherical.phi = Math.max(0.10, Math.min(1.22, this.targetSpherical.phi - dy * 0.0055));
+      this.targetSpherical.phi = Math.max(0.02, Math.min(1.22, this.targetSpherical.phi - dy * 0.0055));
       this.lastPointer = { x: pt.clientX, y: pt.clientY };
     };
     const onUp = (e) => {
@@ -1281,7 +1366,7 @@ export class LudoScene3D {
       }
     };
     const onWheel = (e) => {
-      this.targetSpherical.radius = Math.max(10, Math.min(32, this.targetSpherical.radius + e.deltaY * 0.012));
+      this.targetSpherical.radius = Math.max(10, Math.min(46, this.targetSpherical.radius + e.deltaY * 0.014));
     };
 
     dom.addEventListener('pointerdown', onDown);
@@ -1329,6 +1414,7 @@ export class LudoScene3D {
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
+    if (this.geom) this.setCameraPreset(this.cameraPreset || 'isometric');
   }
 
   // =========================================================================
@@ -1341,13 +1427,18 @@ export class LudoScene3D {
 
     this.updateCameraPosition(false);
 
-    // Animate center gem & holographic Victory Guardian
+    // Animate center gem & circular golden Victory Guardian medallion
+    // Hide cleanly in flat 2D Top-Down mode OR while dice are rolling so nothing ever overlaps!
+    const diceActive = this.d6State.rolling || this.d20State.rolling || this.d20Mesh.visible;
+    const isTop2D = this.cameraPreset === 'top' || this.cameraPreset === '2d' || this.spherical.phi < 0.22;
     if (this.centerGem) {
+      this.centerGem.visible = !isTop2D && !diceActive;
       this.centerGem.rotation.y += dt * 1.4;
       this.centerGem.position.y = 0.56 + Math.sin(this.time * 2.4) * 0.08;
     }
     if (this.centerHolo) {
-      this.centerHolo.position.y = 1.38 + Math.sin(this.time * 1.8) * 0.12;
+      this.centerHolo.visible = !isTop2D && !diceActive;
+      this.centerHolo.position.y = 1.52 + Math.sin(this.time * 1.8) * 0.10;
       this.centerHolo.lookAt(this.camera.position.x, this.centerHolo.position.y, this.camera.position.z);
     }
     if (this.centerLight) {
@@ -1445,8 +1536,8 @@ export class LudoScene3D {
       this.d6State.t += dt;
       const p = Math.min(1, this.d6State.t / this.d6State.dur);
       const ease = 1 - Math.pow(1 - p, 3);
-      const bounceY = Math.abs(Math.sin(p * Math.PI * 3.0)) * (1 - ease) * 3.4;
-      this.d6Mesh.position.set(0, 1.3 + bounceY, 1.2);
+      const bounceY = Math.abs(Math.sin(p * Math.PI * 3.0)) * (1 - ease) * 3.1;
+      this.d6Mesh.position.set(0, 1.55 + bounceY, 2.35);
       if (p < 0.72) {
         this.d6Mesh.rotation.x += dt * 16;
         this.d6Mesh.rotation.y += dt * 20;
@@ -1454,7 +1545,7 @@ export class LudoScene3D {
       } else {
         this.d6Mesh.quaternion.slerp(this.d6State.targetQuat, Math.min(1, dt * 16));
       }
-      this.d6Ring.position.set(0, 0.22, 1.2);
+      this.d6Ring.position.set(0, 0.24, 2.35);
       this.d6Ring.material.opacity = (this.d6State.value === 1 && p > 0.7) ? (0.85 * Math.sin(this.time * 12) * 0.25 + 0.6) : 0;
       if (p >= 1) {
         this.d6State.rolling = false;
