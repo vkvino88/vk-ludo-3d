@@ -38,6 +38,9 @@ jobs:
         run: |
           npm install --no-save @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7
           npx cap add android
+          # Apply custom watermark-free VK Ludo App Store & Adaptive launcher icons
+          rm -f android/app/src/main/res/drawable-v24/ic_launcher_foreground.xml
+          cp -r resources/android-res/* android/app/src/main/res/
           # Add RECORD_AUDIO permission for offline Voice Prank (#20)
           if ! grep -q "android.permission.RECORD_AUDIO" android/app/src/main/AndroidManifest.xml; then
             sed -i 's|<application|<uses-permission android:name="android.permission.RECORD_AUDIO" />\n    <application|' android/app/src/main/AndroidManifest.xml
