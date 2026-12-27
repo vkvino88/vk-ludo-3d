@@ -1,0 +1,19 @@
+{
+  "name": "vk-ludo",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "VK Ludo — Commercial-grade 100% offline-first 3D Ludo game with Dual Dice (D6 + D20), 20 Special Powers, Voice Prank & Capacitor APK packaging.",
+  "scripts": {
+    "dev": "vite --host 0.0.0.0 --port 5173",
+    "build": "vite build",
+    "preview": "vite preview --host 0.0.0.0 --port 4173",
+    "cap:sync": "npx cap sync android"
+  },
+  "dependencies": {
+    "three": "^0.170.0"
+  },
+  "devDependencies": {
+    "vite": "^6.0.0"
+  }
+}

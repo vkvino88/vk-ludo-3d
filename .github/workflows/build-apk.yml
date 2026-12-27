@@ -1,0 +1,69 @@
+name: Build VK Ludo Android APK
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-android:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Setup Java 21 (Capacitor 7 Android Gradle)
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install dependencies & build Vite web app
+        run: |
+          npm install
+          npm run build
+
+      - name: Add Capacitor 7 Android platform & sync
+        run: |
+          npm install --no-save @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7
+          npx cap add android
+          # Add RECORD_AUDIO permission for offline Voice Prank (#20)
+          if ! grep -q "android.permission.RECORD_AUDIO" android/app/src/main/AndroidManifest.xml; then
+            sed -i 's|<application|<uses-permission android:name="android.permission.RECORD_AUDIO" />\n    <application|' android/app/src/main/AndroidManifest.xml
+          fi
+          npx cap sync android
+
+      - name: Build Debug Android APK
+        working-directory: android
+        run: ./gradlew assembleDebug --no-daemon
+
+      - name: Rename APK for direct install
+        run: cp android/app/build/outputs/apk/debug/app-debug.apk VK-Ludo-3D-v1.0.0.apk
+
+      - name: Upload VK Ludo APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: VK-Ludo-3D-debug-apk
+          path: VK-Ludo-3D-v1.0.0.apk
+          if-no-files-found: error
+
+      - name: Publish downloadable APK to GitHub Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="v1.0.${{ github.run_number }}"
+          gh release create "$TAG" VK-Ludo-3D-v1.0.0.apk \
+            --title "VK Ludo 3D ($TAG)" \
+            --notes "Offline-first 3D Ludo Android APK with Dual Dice (D6 + D20), 20 Special Powers, 10 Free 3D Token Models, 6 Victory Guardians, 5 Starting Base Themes & Voice Prank." \
+            --latest
